@@ -5,13 +5,23 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/theme"
 )
 
-var (
-	basicColors = []color.Color{
+// Palette is the set of ANSI colours used by the terminal: eight basic and
+// eight bright colours in the standard order (black, red, green, yellow, blue,
+// magenta, cyan, white).
+type Palette struct {
+	Basic  [8]color.Color
+	Bright [8]color.Color
+}
+
+// DefaultPalette is the historical VGA palette.
+var DefaultPalette = Palette{
+	Basic: [8]color.Color{
 		color.Black,
 		&color.RGBA{170, 0, 0, 255},
 		&color.RGBA{0, 170, 0, 255},
@@ -20,8 +30,8 @@ var (
 		&color.RGBA{170, 0, 170, 255},
 		&color.RGBA{0, 255, 255, 255},
 		&color.RGBA{170, 170, 170, 255},
-	}
-	brightColors = []color.Color{
+	},
+	Bright: [8]color.Color{
 		&color.RGBA{85, 85, 85, 255},
 		&color.RGBA{255, 85, 85, 255},
 		&color.RGBA{85, 255, 85, 255},
@@ -30,7 +40,12 @@ var (
 		&color.RGBA{255, 85, 255, 255},
 		&color.RGBA{85, 255, 255, 255},
 		&color.RGBA{255, 255, 255, 255},
-	}
+	},
+}
+
+var (
+	paletteMu   sync.RWMutex
+	palette     = DefaultPalette
 	colourBands = []uint8{
 		0x00,
 		0x5f,
@@ -40,6 +55,20 @@ var (
 		0xff,
 	}
 )
+
+// SetPalette replaces the ANSI colours used by terminals. Call it before
+// opening a session: colours that are already displayed keep their value.
+func SetPalette(p Palette) {
+	paletteMu.Lock()
+	palette = p
+	paletteMu.Unlock()
+}
+
+func currentPalette() Palette {
+	paletteMu.RLock()
+	defer paletteMu.RUnlock()
+	return palette
+}
 
 func (t *Terminal) handleColorEscape(message string) {
 	if message == "" || message == "0" {
@@ -135,17 +164,17 @@ func (t *Terminal) handleColorMode(modeStr string) {
 			t.currentFG = bg
 		}
 	case 30, 31, 32, 33, 34, 35, 36, 37:
-		t.currentFG = basicColors[mode-30]
+		t.currentFG = currentPalette().Basic[mode-30]
 	case 39:
 		t.currentFG = nil
 	case 40, 41, 42, 43, 44, 45, 46, 47:
-		t.currentBG = basicColors[mode-40]
+		t.currentBG = currentPalette().Basic[mode-40]
 	case 49:
 		t.currentBG = nil
 	case 90, 91, 92, 93, 94, 95, 96, 97:
-		t.currentFG = brightColors[mode-90]
+		t.currentFG = currentPalette().Bright[mode-90]
 	case 100, 101, 102, 103, 104, 105, 106, 107:
-		t.currentBG = brightColors[mode-100]
+		t.currentBG = currentPalette().Bright[mode-100]
 	default:
 		if t.debug {
 			log.Println("Unsupported graphics mode", mode)
@@ -162,10 +191,11 @@ func (t *Terminal) handleColorModeMap(mode, ids string) {
 		}
 		return
 	}
+	colours := currentPalette()
 	if id <= 7 {
-		c = basicColors[id]
+		c = colours.Basic[id]
 	} else if id <= 15 {
-		c = brightColors[id-8]
+		c = colours.Bright[id-8]
 	} else if id <= 231 {
 		id -= 16
 		b := id % 6
